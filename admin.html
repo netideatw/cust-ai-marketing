@@ -195,6 +195,9 @@ dialog::backdrop{background:rgba(14,12,34,.5)}
 #dBody dt{color:var(--muted)}
 #dBody dd{margin:0;color:var(--ink);word-break:break-word}
 #dBody ul{margin:0;padding-left:18px}
+#dBody ul.edh{list-style:none;padding:0;font-size:14px}
+#dBody ul.edh>li{padding:8px 0;border-bottom:1px solid var(--line)}
+#dBody ul.edh ul{margin:4px 0 0;padding-left:18px;color:var(--ink)}
 @media (max-width:600px){#dBody dl{grid-template-columns:1fr;gap:2px}#dBody dd{margin-bottom:8px}}
 @media (max-width:600px){.kpis{grid-template-columns:1fr 1fr}.add input{width:100%}.add label{flex:1 1 100%}}
 /* 數據分析 */
@@ -455,6 +458,29 @@ td.r,th.r{text-align:right;font-family:var(--f-num)}
   <div id="dBody"></div>
 </dialog>
 
+<dialog id="edDlg" aria-labelledby="edTitle">
+  <div class="dh"><h2 id="edTitle">編輯學員資料</h2><form method="dialog"><button aria-label="關閉">關閉</button></form></div>
+  <form id="edForm" class="pwf" novalidate>
+    <p class="hint" style="margin:0">修改後會記錄編輯者與修改內容，其他管理員可在報名資料的「編輯紀錄」查看。修改不會寄信通知報名者。</p>
+    <label>報名班次<select name="batch"></select></label>
+    <label>姓名<input name="name" maxlength="30"></label>
+    <label>出生日期<input name="birth_date" type="date" min="1900-01-01"></label>
+    <label>Email<input name="email" type="email" maxlength="80"></label>
+    <label>聯絡電話<input name="phone" type="tel" maxlength="12" placeholder="例：0912345678"></label>
+    <label>LINE ID<input name="line" maxlength="40"></label>
+    <label>最高學歷／學校<input name="school" maxlength="60"></label>
+    <label>畢業科系<input name="dept" maxlength="40"></label>
+    <label>畢業（預計）日期<input name="grad_date" maxlength="20"></label>
+    <label>兵役狀況<select name="military"><option value="">（未填）</option><option>已服役</option><option>尚未服役</option><option>免役</option><option>不適用</option></select></label>
+    <label>工作經驗<textarea name="work_exp" rows="2" maxlength="500"></textarea></label>
+    <label>申請動機<textarea name="motivation" rows="3" maxlength="800"></textarea></label>
+    <label>AI 使用經驗<textarea name="ai_exp" rows="3" maxlength="800"></textarea></label>
+    <label>報名者留言<textarea name="note" rows="2" maxlength="500"></textarea></label>
+    <p class="msg" id="edMsg" role="status"></p>
+    <button class="pri big" type="submit" id="edBtn">儲存修改</button>
+  </form>
+</dialog>
+
 <dialog id="rsDlg" aria-labelledby="rsTitle">
   <div class="dh"><h2 id="rsTitle">重設管理員密碼</h2><form method="dialog"><button aria-label="關閉">關閉</button></form></div>
   <form id="rsForm" class="pwf">
@@ -513,13 +539,18 @@ td.r,th.r{text-align:right;font-family:var(--f-num)}
     <label><span id="ntPlaceT">面試地點</span><input name="place" maxlength="120" placeholder="例：中華科技大學 台北校區 OO 教室"></label>
     <label>注意事項（選填）<textarea name="note" rows="3" maxlength="500"></textarea></label>
     <p class="hint" style="margin:0" id="ntHint"></p>
+    <h3 style="margin:8px 0 0;font-size:16px;color:var(--ink)">信件內容（寄給報名者）</h3>
+    <label>信件主旨<input name="subject" maxlength="150" required></label>
+    <label>信件內文<textarea name="body" rows="14" maxlength="5000" required></textarea></label>
+    <p class="hint" style="margin:0">內文會依上方資料自動帶入，可直接修改。網址會自動變成可點的連結，信件最下方會自動加上「系統信請勿回覆」與就服組聯絡資訊。 <button type="button" id="ntRegen">依上方資料重新產生內文</button></p>
     <p class="msg" id="ntMsg" role="status"></p>
+    <button type="button" id="ntTest">試寄到我的信箱</button>
     <button class="pri big" type="submit" id="ntBtn">寄出通知</button>
   </form>
 </dialog>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="assets/regdb.js?v=19"></script>
+<script src="assets/regdb.js?v=20"></script>
 <script>
 (function(){
   var SITE=location.href.replace(/admin\.html.*$/,'').replace(/[?#].*$/,'');
@@ -889,9 +920,64 @@ td.r,th.r{text-align:right;font-family:var(--f-num)}
     // 舊報名才有的留言與參訓須知，有資料才顯示
     if(r.consents&&r.consents.length)rows.push(['參訓須知','已勾選 '+r.consents.length+' 項（'+r.consents.join('、')+'）']);
     if(r.note)rows.push(['留言',r.note]);
-    $('dBody').innerHTML='<dl>'+rows.map(function(x){return '<dt>'+x[0]+'</dt><dd style="white-space:pre-line">'+esc(x[1])+'</dd>'}).join('')+'</dl>'+docSection(r);
+    $('dBody').innerHTML='<div class="dact" style="margin:0 0 6px"><button type="button" data-edit="'+esc(r.id)+'">編輯學員資料</button></div>'+
+      '<p class="hint" style="margin:0 0 12px">'+(r.edited_by?'最後編輯：'+esc(r.edited_by)+'（'+fmt(r.edited_at)+'）':'尚未被管理員編輯過')+'</p>'+
+      '<dl>'+rows.map(function(x){return '<dt>'+x[0]+'</dt><dd style="white-space:pre-line">'+esc(x[1])+'</dd>'}).join('')+'</dl>'+docSection(r)+
+      '<h3 class="dsec">編輯紀錄</h3><div id="edHist" class="hint">'+(r.edited_at?'讀取中…':'尚無編輯紀錄')+'</div>';
     if(!$('dlg').open)$('dlg').showModal();
+    if(r.edited_at)loadEditHistory(r);
   }
+  // 編輯紀錄：誰、什麼時候、改了哪些欄位（改前 → 改後）
+  var ED_LABEL={batch:'報名班次',name:'姓名',birth_date:'出生日期',email:'Email',phone:'聯絡電話',line:'LINE ID',school:'最高學歷／學校',dept:'畢業科系',grad_date:'畢業（預計）日期',military:'兵役狀況',work_exp:'工作經驗',motivation:'申請動機',ai_exp:'AI 使用經驗',note:'報名者留言'};
+  var ED_FIELDS=Object.keys(ED_LABEL);
+  function edVal(v){return v==null||v===''?'（空白）':String(v)}
+  function loadEditHistory(r){
+    RegDB.regEdits(r.id).then(function(list){
+      var box=$('edHist');if(!box||$('dBody').querySelector('[data-edit]').dataset.edit!==r.id)return;
+      box.className='';
+      box.innerHTML=list.length?'<ul class="edh">'+list.map(function(x){
+        return '<li><b>'+esc(x.editor)+'</b>　<span class="muted">'+fmt(x.edited_at)+'</span><ul>'+(x.changes||[]).map(function(c){
+          return '<li>'+esc(ED_LABEL[c.field]||c.field)+'：'+esc(edVal(c.old))+' → <b>'+esc(edVal(c.new))+'</b></li>'}).join('')+'</ul></li>'}).join('')+'</ul>':'<span class="hint">尚無編輯紀錄</span>';
+    },function(){var box=$('edHist');if(box)box.textContent='編輯紀錄讀取失敗，請重新整理後再試。'});
+  }
+  function openEdit(r){
+    var f=$('edForm'),el=f.elements,bs=['實戰班（一）','實戰班（二）','兩班皆可'];
+    if(r.batch&&bs.indexOf(r.batch)<0)bs.unshift(r.batch);
+    el.batch.innerHTML=bs.map(function(b){return '<option>'+esc(b)+'</option>'}).join('');
+    f.dataset.id=r.id;
+    ED_FIELDS.forEach(function(k){el[k].value=r[k]==null?'':r[k]});
+    $('edMsg').textContent='';$('edMsg').className='msg';$('edBtn').disabled=false;
+    $('edTitle').textContent='編輯學員資料：'+r.name;
+    $('edDlg').showModal();
+  }
+  $('edForm').addEventListener('submit',function(e){
+    e.preventDefault();
+    var f=e.target,el=f.elements,m=$('edMsg'),btn=$('edBtn'),r=regs.find(function(x){return x.id===f.dataset.id});if(!r)return;
+    var v={};ED_FIELDS.forEach(function(k){v[k]=el[k].value.trim()});
+    v.phone=v.phone.replace(/[\s()-]/g,'');
+    var bad=!v.name||v.name.length>30?'請填寫姓名（30 字內）'
+      :!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)?'Email 格式不正確'
+      :!/^0\d{8,9}$/.test(v.phone)?'聯絡電話格式不正確（例：0912345678）'
+      :!v.line?'請填寫 LINE ID'
+      :!v.school?'請填寫最高學歷／學校'
+      :!v.dept?'請填寫畢業科系':'';
+    if(bad){m.className='msg bad';m.textContent=bad;return}
+    // 只送出有變動的欄位；空白的選填欄位存成空值
+    var patch={};
+    ED_FIELDS.forEach(function(k){
+      var nv=v[k],ov=r[k]==null?'':String(r[k]);
+      if(nv===ov)return;
+      patch[k]=(k==='birth_date'||k==='military'||k==='grad_date')&&nv===''?null:nv;
+    });
+    if(!Object.keys(patch).length){m.className='msg';m.textContent='沒有任何修改。';return}
+    if(!confirm('確定儲存「'+r.name+'」的 '+Object.keys(patch).length+' 項修改？\n'+Object.keys(patch).map(function(k){return '・'+ED_LABEL[k]}).join('\n')))return;
+    m.className='msg';m.textContent='儲存中…';btn.disabled=true;
+    RegDB.updateReg(r.id,patch).then(function(row){
+      Object.assign(r,row);renderList();view(r);
+      m.className='msg ok';m.textContent='已儲存。';
+      setTimeout(function(){$('edDlg').close()},700);
+    },function(err){m.className='msg bad';m.textContent=err.message;btn.disabled=false});
+  });
   // 詳細視窗：下載檔案、複製上傳連結、延長期限
   $('dBody').addEventListener('click',function(e){
     var b=e.target.closest('button');if(!b)return;
@@ -900,7 +986,8 @@ td.r,th.r{text-align:right;font-family:var(--f-num)}
       RegDB.docUrl(b.dataset.dl,b.dataset.name).then(function(u){location.href=u},function(){alert('下載失敗，請重新整理後再試。')}).then(function(){b.disabled=false});
       return;
     }
-    var r=regs.find(function(x){return x.id===(b.dataset.uplink||b.dataset.extend||b.dataset.interview||b.dataset.admit)});if(!r)return;
+    var r=regs.find(function(x){return x.id===(b.dataset.uplink||b.dataset.extend||b.dataset.interview||b.dataset.admit||b.dataset.edit)});if(!r)return;
+    if(b.dataset.edit){openEdit(r);return}
     if(b.dataset.interview||b.dataset.admit){openNotice(r,b.dataset.interview?'interview':'admit');return}
     if(b.dataset.uplink){
       var t=upLink(r);
@@ -915,23 +1002,77 @@ td.r,th.r{text-align:right;font-family:var(--f-num)}
       function(){b.disabled=false;alert('延長失敗，請稍後再試。')});
   });
   // 面試通知／錄取通知（管理員手動寄送）
+  // 信件內文預設稿：依表格資料產生，管理員可再修改（寄出時以管理員改過的內容為準）
+  var NT_SITE='https://netideatw.github.io/cust-ai-marketing/';
+  var NT_COURSE='AI行銷自動化與服務創新實戰班';
+  var NT_BATCH_DATES={'實戰班（一）':'115/12/07（一）至 116/01/22（四）','實戰班（二）':'116/03/02（一）至 116/04/19（日）'};
+  var ntEdited=false;
+  function ntData(f){
+    var el=f.elements;
+    return {date:el.date.value.trim(),time:el.time.value.trim(),place:el.place.value.trim(),note:el.note.value.trim(),result:(f.querySelector('[name=result]:checked')||{}).value||'錄取'};
+  }
+  function ntDraft(r,kind,d){
+    var L=[],line=function(k,v){if(v)L.push(k+'：'+v)};
+    if(kind==='interview'){
+      line('面試日期',d.date||'（請填寫）');line('面試時間',d.time||'（請填寫）');line('面試地點',d.place||'（請填寫）');line('注意事項',d.note);
+      return {subject:'【面試通知】'+[d.date,d.time].filter(Boolean).join(' ')+'｜'+NT_COURSE,
+        body:r.name+' 您好：\n\n感謝您補齊報名資料！您報名的「'+NT_COURSE+'」（'+(r.batch||'')+'）已進入面談評估，面試資訊如下：\n\n'+L.join('\n')+
+          '\n\n面試當天請攜帶並補交：\n1. 培訓學員申請表（填寫後親筆簽名），下載：'+NT_SITE+'assets/apply-form.docx'+
+          '\n2. 最高學歷學校成績單影本\n3. 蒐集個人資料告知事項暨個人資料提供同意書（填寫日期並親簽或蓋章），下載：'+NT_SITE+'assets/personal-data-consent.docx'+
+          '\n\n另外會請您在現場填寫基本資料（兵役狀況、工作經驗、申請動機、AI 工具使用經驗）。\n面談將評估學習態度、溝通合作與投入意願，請準時出席。如無法出席，請儘早來電告知。'};
+    }
+    line('班別',r.batch);line('上課期間',NT_BATCH_DATES[r.batch]);line('報到時間',d.time);line('上課地點',d.place);line('注意事項',d.note);
+    if(d.result==='候補')return {subject:'【候補通知】'+(r.batch||'')+'｜'+NT_COURSE,
+      body:r.name+' 您好：\n\n感謝您參加「'+NT_COURSE+'」甄選。您目前列為候補，如有錄取學員放棄，我們會依候補順序以電話與 Email 通知您遞補。\n\n'+L.join('\n')};
+    return {subject:'【錄取通知】恭喜錄取 '+(r.batch||'')+'｜'+NT_COURSE,
+      body:r.name+' 您好：\n\n恭喜您！您已正式錄取「'+NT_COURSE+'」。開課資訊如下：\n\n'+L.join('\n')+
+        '\n\n本課程須全程參加，出席達 90% 才算完訓並可領取獎勵金，請準時報到。如確定無法參加，請儘早來電告知，以便通知候補學員。'};
+  }
+  function ntFill(force){
+    var f=$('ntForm'),r=regs.find(function(x){return x.id===f.dataset.id});if(!r)return;
+    if(ntEdited&&!force)return;
+    var t=ntDraft(r,f.dataset.kind,ntData(f));f.elements.subject.value=t.subject;f.elements.body.value=t.body;ntEdited=false;
+  }
+  $('ntForm').addEventListener('input',function(e){
+    var n=e.target.name;
+    if(n==='subject'||n==='body'){ntEdited=true;return}
+    ntFill(false);
+  });
+  $('ntForm').addEventListener('change',function(e){if(e.target.name==='result')ntFill(false)});
+  $('ntRegen').addEventListener('click',function(){
+    if(ntEdited&&!confirm('重新產生會覆蓋你改過的內文，確定嗎？'))return;
+    ntFill(true);
+  });
+  // 試寄：用同一份主旨與內文寄到目前登入的管理員信箱，不會寄給報名者，也不會記錄為已寄
+  $('ntTest').addEventListener('click',function(){
+    var f=$('ntForm'),el=f.elements,m=$('ntMsg'),b=$('ntTest'),r=regs.find(function(x){return x.id===f.dataset.id});if(!r)return;
+    var data=ntData(f);data.subject=el.subject.value.trim();data.body=el.body.value.trim();data.test=true;
+    if(!data.subject||!data.body){m.className='msg bad';m.textContent='請先填寫信件主旨與內文。';return}
+    m.className='msg';m.textContent='試寄中…';b.disabled=true;
+    (f.dataset.kind==='interview'?RegDB.sendInterview(r.id,data):RegDB.sendAdmit(r.id,data)).then(function(res){
+      m.classList.add('ok');m.textContent='已試寄到 '+((res&&res.to)||me)+'，請到信箱查看（也看看垃圾郵件匣）。報名者不會收到。';b.disabled=false;
+    },function(err){m.classList.add('bad');m.textContent=err.message;b.disabled=false});
+  });
   function openNotice(r,kind){
     var f=$('ntForm'),iv=kind==='interview';f.reset();f.dataset.id=r.id;f.dataset.kind=kind;
-    $('ntMsg').textContent='';$('ntMsg').className='msg';$('ntBtn').disabled=false;
+    $('ntMsg').textContent='';$('ntMsg').className='msg';$('ntBtn').disabled=false;$('ntTest').disabled=false;
     $('ntTitle').textContent=iv?'寄送面試通知':'寄送錄取／候補通知';
     $('ntWho').textContent=r.name+'（'+(r.batch||'')+'，'+r.email+'）';
     $('ntResult').hidden=iv;$('ntDateL').hidden=!iv;
     $('ntTimeT').textContent=iv?'面試時間':'報到時間（選填）';$('ntPlaceT').textContent=iv?'面試地點':'上課地點（選填）';
     f.elements.date.required=iv;f.elements.time.required=iv;f.elements.place.required=iv;
     f.elements.time.placeholder=iv?'例：下午 2:00':'例：115/12/07（一）上午 8:30';
-    $('ntHint').textContent=iv?'請先以電話通知面試，再寄出這封信留存紀錄。信中會自動提醒報名者面試當天攜帶申請表、成績單、個資同意書，並現場填寫基本資料。':'錄取信會附上該梯次上課期間，並提醒須全程參加；候補信會說明遞補方式。';
+    $('ntHint').textContent=iv?'請先以電話通知面試，再寄出這封信留存紀錄。上方資料會記錄在後台，也會自動帶入下方信件內文。':'錄取信會帶入該梯次上課期間；選「候補」會改成候補通知的內文。';
+    ntEdited=false;ntFill(true);
     $('ntDlg').showModal();
   }
   $('ntForm').addEventListener('submit',function(e){
     e.preventDefault();
     var f=e.target,el=f.elements,m=$('ntMsg'),btn=$('ntBtn'),r=regs.find(function(x){return x.id===f.dataset.id});if(!r)return;
-    var iv=f.dataset.kind==='interview',data={date:el.date.value.trim(),time:el.time.value.trim(),place:el.place.value.trim(),note:el.note.value.trim(),result:(f.querySelector('[name=result]:checked')||{}).value};
-    if(!confirm('確定寄出'+(iv?'面試通知':data.result+'通知')+'給「'+r.name+'」？'))return;
+    var iv=f.dataset.kind==='interview',data=ntData(f);
+    data.subject=el.subject.value.trim();data.body=el.body.value.trim();
+    if(/（請填寫）/.test(data.body)&&!confirm('內文還有「（請填寫）」的地方，確定要寄出嗎？'))return;
+    if(!confirm('確定寄出'+(iv?'面試通知':data.result+'通知')+'給「'+r.name+'」（'+r.email+'）？'))return;
     m.className='msg';m.textContent='寄送中…';btn.disabled=true;
     (iv?RegDB.sendInterview(r.id,data):RegDB.sendAdmit(r.id,data)).then(function(res){
       Object.keys(res).forEach(function(k){if(k!=='ok')r[k]=res[k]});

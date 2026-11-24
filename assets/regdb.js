@@ -78,6 +78,22 @@ window.RegDB = (function () {
     },
 
     // 管理員：每筆報名的後台備註（與報名者自己填的留言分開）
+    // 管理員編輯學員資料（只送有變動的欄位）；資料庫會自動記錄編輯者與修改內容
+    updateReg: function (id, patch) {
+      return client().from('registrations').update(patch).eq('id', id).select('*').then(function (res) {
+        if (res.error) {
+          var t = res.error.message || '';
+          throw new Error(/DUPLICATE_REGISTRATION/.test(t) ? '這個 Email 或電話已被其他報名使用，無法儲存。'
+            : /check constraint|violates/.test(t) ? '資料格式不符，請檢查後再試。' : '儲存失敗，請稍後再試。');
+        }
+        if (!res.data || !res.data.length) throw new Error('沒有權限或找不到這筆報名。');
+        return res.data[0];
+      });
+    },
+    // 某筆報名的編輯紀錄（新的在前）
+    regEdits: function (id) {
+      return client().from('registration_edits').select('editor,edited_at,changes').eq('registration_id', id).order('edited_at', { ascending: false }).then(ok);
+    },
     setAdminNote: function (id, text) {
       return client().from('registrations').update({ admin_note: text }).eq('id', id).select('id,admin_note').then(ok).then(function (rows) {
         if (!rows || !rows.length) throw new Error('沒有權限');
@@ -148,11 +164,12 @@ window.RegDB = (function () {
       return callAdmins({ type: 'promoter_add', code: code, name: name, email: email, page: location.origin + location.pathname }, 'notify');
     },
     // 管理員：寄面試通知（日期、時間、地點、注意事項）、錄取／候補通知
+    // subject／body：管理員編輯過的信件主旨與內文；test=true 只試寄到管理員自己的信箱
     sendInterview: function (id, f) {
-      return callAdmins({ type: 'interview', id: id, date: f.date, time: f.time, place: f.place, note: f.note }, 'notify');
+      return callAdmins({ type: 'interview', id: id, date: f.date, time: f.time, place: f.place, note: f.note, subject: f.subject, body: f.body, test: !!f.test }, 'notify');
     },
     sendAdmit: function (id, f) {
-      return callAdmins({ type: 'admit', id: id, result: f.result, time: f.time, place: f.place, note: f.note }, 'notify');
+      return callAdmins({ type: 'admit', id: id, result: f.result, time: f.time, place: f.place, note: f.note, subject: f.subject, body: f.body, test: !!f.test }, 'notify');
     },
     reviewApplication: function (id, decision, code, name) {
       return callAdmins({ type: 'promoter_review', id: id, decision: decision, code: code, name: name }, 'notify');

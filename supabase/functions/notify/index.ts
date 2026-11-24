@@ -4,6 +4,7 @@
 //    通過基本審查信與補件提醒由 reg-remind 排程寄出。
 //  - type=interview：管理員在後台寄「面試通知」（日期、時間、地點、備註）。需管理員登入。
 //  - type=admit：管理員在後台寄「錄取／候補通知」（開課前 3 天）。需管理員登入。
+//    兩者都可帶管理員編輯的 subject／body，或 test=true 只試寄到管理員自己的信箱。
 //  - type=forgot：登入頁「忘記密碼／第一次登入」，只對管理員名單或已通過審核的推廣者 Email 寄出設定密碼連結；
 //    名單內但尚未有帳號者，會先建立帳號（無密碼），由本人透過信中連結設定密碼。
 //  - type=promoter_signup：推廣者在登入頁自行註冊，建立帳號並送出申請，通知管理員審核。
@@ -182,16 +183,41 @@ async function onRegistration(id: string) {
 }
 
 // 管理員寄面試通知／錄取通知
-type Notice = { id?: string; date?: string; time?: string; place?: string; note?: string; result?: string };
+//  subject／body：管理員在後台編輯的主旨與內文（純文字；換行保留、網址自動變連結、最下方自動加聯絡資訊）。
+//  沒帶 body 時使用下方預設信件（舊版後台相容）。
+//  test=true：只試寄到目前登入的管理員信箱，主旨加【試寄】，不寄給報名者、不記錄為已寄。
+type Notice = { id?: string; date?: string; time?: string; place?: string; note?: string; result?: string; subject?: string; body?: string; test?: boolean };
 const clip = (v: unknown, n: number) => String(v ?? "").trim().slice(0, n);
+// 管理員輸入的純文字轉成信件 HTML：先跳脫，再把網址變成連結、換行變 <br>
+function textToHtml(text: string) {
+  return esc(text)
+    .replace(/https?:\/\/[^\s<>"'，。、；：！？）」』】]+/g, (u) => `<a href="${u}" style="color:#4B3BFF;font-weight:700">${u}</a>`)
+    .replace(/\r?\n/g, "<br>");
+}
+type Custom = { subject: string; html: string } | null;
+function customMail(b: Notice): Custom {
+  const subject = clip(b.subject, 150), body = clip(b.body, 5000);
+  return subject && body ? { subject, html: wrap(`<div>${textToHtml(body)}</div>`, true) } : null;
+}
+// 試寄到管理員自己的信箱
+async function sendTest(me: string, r: { name: string; email: string }, c: Custom) {
+  if (!c) return json({ error: "請填寫信件主旨與內文" }, 400);
+  const banner = `<div style="margin:0 0 18px;padding:10px 14px;background:#FFF3CD;border-radius:8px;font-family:sans-serif;font-size:13px;color:#664D03">這是後台的<b>試寄信</b>，報名者不會收到。正式寄出時收件人為：${esc(r.name)}（${esc(r.email)}）</div>`;
+  const mail = await trySend(me, `【試寄】${c.subject}`, banner + c.html);
+  if (mail !== "sent") return json({ error: "試寄失敗，請稍後再試" }, 500);
+  return json({ ok: true, test: true, to: me });
+}
 async function onInterview(req: Request, b: Notice) {
-  if (!(await adminEmail(req))) return json({ error: "沒有管理員權限" }, 403);
+  const me = await adminEmail(req);
+  if (!me) return json({ error: "沒有管理員權限" }, 403);
   if (!UUID_RE.test(String(b.id))) return json({ error: "找不到這筆報名" }, 400);
   const date = clip(b.date, 40), time = clip(b.time, 40), place = clip(b.place, 120), note = clip(b.note, 500);
-  if (!date || !time || !place) return json({ error: "請填寫面試日期、時間與地點" }, 400);
   const { data: r } = await db.from("registrations").select("id,name,email,batch").eq("id", String(b.id)).maybeSingle();
   if (!r) return json({ error: "找不到這筆報名" }, 404);
-  const mail = await trySend(r.email, `【面試通知】${date} ${time}｜AI行銷自動化與服務創新實戰班`, wrap(
+  const custom = customMail(b);
+  if (b.test === true) return await sendTest(me, r, custom);
+  if (!date || !time || !place) return json({ error: "請填寫面試日期、時間與地點" }, 400);
+  const mail = custom ? await trySend(r.email, custom.subject, custom.html) : await trySend(r.email, `【面試通知】${date} ${time}｜AI行銷自動化與服務創新實戰班`, wrap(
     `<p>${esc(r.name)} 您好：</p>
     <p>感謝您補齊報名資料！您報名的「AI行銷自動化與服務創新實戰班」（${esc(r.batch)}）已進入<b>面談評估</b>，面試資訊如下：</p>
     ${hl(table([["面試日期", date], ["面試時間", time], ["面試地點", place], ...(note ? [["注意事項", note] as [string, unknown]] : [])]))}
@@ -210,12 +236,22 @@ async function onInterview(req: Request, b: Notice) {
   return json({ ok: true, interview_sent_at: at, interview_info: info });
 }
 async function onAdmit(req: Request, b: Notice) {
-  if (!(await adminEmail(req))) return json({ error: "沒有管理員權限" }, 403);
+  const me = await adminEmail(req);
+  if (!me) return json({ error: "沒有管理員權限" }, 403);
   if (!UUID_RE.test(String(b.id))) return json({ error: "找不到這筆報名" }, 400);
   const result = b.result === "候補" ? "候補" : "錄取";
   const place = clip(b.place, 120), time = clip(b.time, 60), note = clip(b.note, 500);
   const { data: r } = await db.from("registrations").select("id,name,email,batch").eq("id", String(b.id)).maybeSingle();
   if (!r) return json({ error: "找不到這筆報名" }, 404);
+  const custom = customMail(b);
+  if (b.test === true) return await sendTest(me, r, custom);
+  if (custom) {
+    const sent = await trySend(r.email, custom.subject, custom.html);
+    if (sent !== "sent") return json({ error: "寄信失敗，請稍後再試" }, 500);
+    const at0 = new Date().toISOString();
+    await db.from("registrations").update({ admit_sent_at: at0, admit_result: result }).eq("id", r.id);
+    return json({ ok: true, admit_sent_at: at0, admit_result: result });
+  }
   const period = BATCH_DATES[r.batch] || "";
   const rows: [string, unknown][] = [["班別", r.batch]];
   if (period) rows.push(["上課期間", period]);
