@@ -4,6 +4,7 @@
 //  - sign：取得一次性的上傳網址（檔案直接傳到私人檔案空間）
 //  - confirm：上傳完成後登記
 //  - delete：期限內可刪除傳錯的檔案
+// 管理員也可從後台代學員上傳（admin: true＋後台登入身分），檔案會記下 uploaded_by＝管理員 Email
 // 補件基本資料＋必備文件第一次全部齊全時，寄信通知報名者與管理員。
 // 需要的 Secrets：GMAIL_USER、GMAIL_APP_PASSWORD
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -53,11 +54,27 @@ type Reg = {
   id: string; name: string; email: string; phone: string; batch: string; upload_deadline: string; docs_complete_at: string | null;
   pass_at: string | null; profile_at: string | null; military: string | null; work_exp: string; motivation: string; ai_exp: string;
 };
+const REG_COLS = "id,name,email,phone,batch,upload_deadline,docs_complete_at,pass_at,profile_at,military,work_exp,motivation,ai_exp";
+// 管理員代學員上傳：以後台登入身分（Authorization）確認是 admins 名單內的帳號，回傳其 Email
+async function adminEmail(req: Request): Promise<string | null> {
+  const m = (req.headers.get("Authorization") || "").match(/^Bearer\s+(.+)$/i);
+  if (!m) return null;
+  const { data } = await db.auth.getUser(m[1]);
+  const email = data?.user?.email?.toLowerCase();
+  if (!email) return null;
+  const { data: a } = await db.from("admins").select("email").eq("email", email).maybeSingle();
+  return a ? email : null;
+}
+async function findRegById(id: unknown): Promise<Reg | null> {
+  if (!UUID.test(String(id))) return null;
+  const { data } = await db.from("registrations").select(REG_COLS).eq("id", String(id)).maybeSingle();
+  return data as Reg | null;
+}
 // 以 id＋token 確認是報名者本人的連結
 async function findReg(id: unknown, t: unknown): Promise<Reg | null> {
   if (!UUID.test(String(id)) || !UUID.test(String(t))) return null;
   const { data } = await db.from("registrations")
-    .select("id,name,email,phone,batch,upload_deadline,docs_complete_at,pass_at,profile_at,military,work_exp,motivation,ai_exp")
+    .select(REG_COLS)
     .eq("id", String(id)).eq("upload_token", String(t)).maybeSingle();
   return data as Reg | null;
 }
@@ -103,16 +120,20 @@ Deno.serve(async (req) => {
   try { b = await req.json(); } catch { return json({ error: "格式錯誤" }, 400); }
 
   try {
-    const r = await findReg(b.id, b.t);
-    if (!r) return json({ error: "補件連結無效，請確認是否完整複製信中的網址。" }, 404);
-    if (!r.pass_at) return json({ error: "您的報名正在進行基本審查，通過後會寄出補件網址，請留意 Email。" }, 403);
+    // 管理員模式（後台代傳）：不需 token，不受基本審查與補件期限限制，只能上傳／登記／刪除檔案
+    const admin = b.admin ? await adminEmail(req) : null;
+    if (b.admin && !admin) return json({ error: "沒有權限，請重新登入後台後再試。" }, 403);
+    if (admin && !["sign", "confirm", "delete"].includes(String(b.action))) return json({ error: "未知的動作" }, 400);
+    const r = admin ? await findRegById(b.id) : await findReg(b.id, b.t);
+    if (!r) return json({ error: admin ? "找不到這筆報名資料" : "補件連結無效，請確認是否完整複製信中的網址。" }, 404);
+    if (!admin && !r.pass_at) return json({ error: "您的報名正在進行基本審查，通過後會寄出補件網址，請留意 Email。" }, 403);
 
     if (b.action === "info") {
       const list = await docs(r.id);
       return json({ name: r.name, batch: r.batch, deadline: r.upload_deadline, expired: expired(r), ...state(r, list, !!r.docs_complete_at) });
     }
 
-    if (expired(r)) return json({ error: "已超過補件期限，請聯絡就業服務組 (02) 2782-1862 轉 202／155。" }, 403);
+    if (!admin && expired(r)) return json({ error: "已超過補件期限，請聯絡就業服務組 (02) 2782-1862 轉 202／155。" }, 403);
 
     if (b.action === "profile") {
       const p = (b.profile || {}) as Record<string, unknown>;
@@ -159,6 +180,7 @@ Deno.serve(async (req) => {
       if (size > MAX) { await db.storage.from(BUCKET).remove([path]); return json({ error: "每個檔案需小於 10MB" }, 400); }
       const { error } = await db.from("reg_documents").upsert({
         registration_id: r.id, doc_type: type, file_path: path, file_name: String(b.file_name || file).slice(0, 200), size,
+        uploaded_by: admin,
       }, { onConflict: "file_path" });
       if (error) return json({ error: "登記失敗，請重新上傳" }, 500);
       const list = await docs(r.id);

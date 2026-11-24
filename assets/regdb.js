@@ -64,6 +64,16 @@ window.RegDB = (function () {
       return client().storage.from('reg-docs').uploadToSignedUrl(path, token, file, { contentType: file.type || 'application/octet-stream' })
         .then(function (res) { if (res.error) throw new Error('上傳失敗，請檢查網路後再試'); });
     },
+    // 管理員：代學員上傳／刪除檔案（經 reg-upload 函式以後台登入身分驗證，不受補件期限限制）
+    adminUploadDoc: function (id, type, file) {
+      var self = this;
+      return callAdmins({ admin: true, action: 'sign', id: id, doc_type: type, file_name: file.name, size: file.size }, 'reg-upload').then(function (s) {
+        return self.uploadFile(s.path, s.token, file).then(function () {
+          return callAdmins({ admin: true, action: 'confirm', id: id, path: s.path, file_name: file.name }, 'reg-upload');
+        });
+      });
+    },
+    adminDeleteDoc: function (id, docId) { return callAdmins({ admin: true, action: 'delete', id: id, doc_id: docId }, 'reg-upload') },
     // 管理員：報名者已上傳的檔案、下載連結、延長期限
     documents: function () { return client().from('reg_documents').select('*').order('created_at').then(ok) },
     docUrl: function (path, name) {
