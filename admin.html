@@ -340,7 +340,7 @@ td.r,th.r{text-align:right;font-family:var(--f-num)}
         <select id="fD" aria-label="依資料繳交狀態篩選"><option value="*">全部資料狀態</option><option value="done">資料已補齊</option><option value="wait">審查中／未補齊（期限內）</option><option value="late">逾期未補齊</option></select>
         <input id="fQ" type="search" placeholder="搜尋姓名、電話、Email" aria-label="搜尋">
       </div>
-      <button id="csv">匯出 Excel（CSV）</button>
+      <div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" id="zip" title="依目前的篩選條件，把報名者上傳的檔案打包成一個 ZIP">下載報名檔案（ZIP）</button><button id="csv">匯出 Excel（CSV）</button></div>
     </div>
     <div class="tbl"><table>
       <thead><tr><th>報名時間</th><th>班次</th><th>姓名</th><th>電話</th><th>LINE ID</th><th>Email</th><th>學歷科系</th><th>得知管道</th><th>甄選進度</th><th>推廣人</th><th>備註</th><th></th></tr></thead>
@@ -1173,6 +1173,49 @@ td.r,th.r{text-align:right;font-family:var(--f-num)}
       s.waiting?'基本審查中':s.complete?'已補齊':(s.expired?'逾期，':'')+'缺：'+s.missing.map(function(k){return DOCT[k]}).join('、'),r.pass_at&&r.upload_deadline?fmt(r.upload_deadline):'',r.interview_sent_at?fmt(r.interview_sent_at)+' '+(r.interview_info||''):'',r.admit_sent_at?(r.admit_result||'')+' '+fmt(r.admit_sent_at):'',(r.channels||[]).join('、'),r.note,pname(r.ref),r.ref||'',r.admin_note||'']}));
     var csv='﻿'+lines.map(function(row){return row.map(function(v){v=String(v==null?'':v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')}).join('\r\n');
     var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download='報名名單.csv';a.click();
+  });
+  // 一次下載報名者上傳的所有檔案（依目前篩選條件），在瀏覽器打包成 ZIP：班次／姓名_電話後4碼／文件類別_檔名
+  function loadZipLib(){
+    if(window.JSZip)return Promise.resolve(window.JSZip);
+    return new Promise(function(ok,no){var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';s.onload=function(){ok(window.JSZip)};s.onerror=no;document.head.appendChild(s)});
+  }
+  $('zip').addEventListener('click',function(){
+    var b=this,label=b.textContent,list=filtered();
+    var safe=function(s){return String(s||'').replace(/[\\/:*?"<>|\r\n\t]+/g,'_').trim()||'未命名'};
+    var items=[];
+    list.forEach(function(r){
+      var dir=safe(r.batch||'未選班次')+'/'+safe(r.name)+'_'+String(r.phone||'').replace(/\D/g,'').slice(-4)+'/',used={};
+      docs.filter(function(d){return d.registration_id===r.id}).forEach(function(d){
+        var n=safe((DOCT[d.doc_type]||d.doc_type)+'_'+d.file_name),base=n,i=1;
+        while(used[n]){i++;n=base.replace(/(\.[^.]*)?$/,'('+i+')$1')}
+        used[n]=1;items.push({path:d.file_path,name:dir+n});
+      });
+    });
+    if(!items.length){alert('目前篩選的報名者還沒有上傳任何檔案。');return}
+    var people=list.filter(function(r){return docs.some(function(d){return d.registration_id===r.id})}).length;
+    if(!confirm('將下載 '+people+' 位報名者、共 '+items.length+' 個檔案，打包成一個 ZIP。\n（依目前的班次、資料狀態與搜尋條件；檔案多時需要一點時間，請勿關閉頁面）'))return;
+    b.disabled=true;var done=0,fail=[];
+    loadZipLib().then(function(JSZip){
+      var zip=new JSZip(),i=0;
+      function next(){
+        if(i>=items.length)return Promise.resolve();
+        var it=items[i++];
+        return RegDB.docUrl(it.path).then(function(u){return fetch(u)}).then(function(res){if(!res.ok)throw 0;return res.blob()})
+          .then(function(blob){zip.file(it.name,blob)},function(){fail.push(it.name)})
+          .then(function(){done++;b.textContent='下載中 '+done+'／'+items.length+'…';return next()});
+      }
+      // 同時下載 4 個檔案
+      return Promise.all([next(),next(),next(),next()]).then(function(){
+        if(fail.length===items.length)throw new Error('all');
+        if(fail.length)zip.file('下載失敗清單.txt','以下檔案下載失敗，請到報名者詳細資料個別下載：\r\n'+fail.join('\r\n'));
+        b.textContent='打包中…';
+        return zip.generateAsync({type:'blob',compression:'STORE'});
+      }).then(function(blob){
+        var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='報名者檔案_'+ymd(new Date()).replace(/-/g,'')+'.zip';a.click();
+        setTimeout(function(){URL.revokeObjectURL(a.href)},60000);
+        if(fail.length)alert('有 '+fail.length+' 個檔案下載失敗，已在 ZIP 內附上「下載失敗清單.txt」。');
+      });
+    }).catch(function(){alert('下載失敗，請確認網路連線後再試一次。')}).then(function(){b.disabled=false;b.textContent=label});
   });
   function toCsv(lines){return '﻿'+lines.map(function(row){return row.map(function(v){v=String(v==null?'':v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')}).join('\r\n')}
   function download(name,text){var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));a.download=name;a.click()}
